@@ -1,0 +1,25 @@
+Header
+  + name := Pray
+/* 3D raytracer, 1920 x 1080, in pure Lisaac Ω (no C between backticks): the same scene and the
+   same float (Real32) computations as lray. The image is cut into 8 bands of rows, rendered by
+   8 @Pray_worker universes; a @Pray_collector puts the bands together and writes render.ppm.
+   Compile with: lisaac pray -cop -hyper_boost. */
+
+Public
+
+  - main <-
+  ( + w,h,workers,slice,y0,y1:Int
+    + col:Pray_collector
+    w := 1920
+    h := 1080
+    workers := 8
+    (Command_args.count > 1).if { workers := Command_args.at 1.to_int; }
+    col := Pray_collector.new
+    col.init (workers, w, h)
+    slice := h / workers
+    0.to (workers - 1) do { k:Int
+      y0 := k * slice
+      (k = workers - 1).if { y1 := h - 1; } else { y1 := (k + 1) * slice - 1; }
+      Pray_worker.new.render (y0, y1, w, h) reply col
+    }
+  )

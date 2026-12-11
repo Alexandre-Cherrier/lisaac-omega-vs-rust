@@ -1,0 +1,68 @@
+Header
+  - name := Psort_worker
+/* Active object: sorts one bucket (LSD radix sort on bits 0-9, 10-19 and 20-28) and sends it
+   back to the reducer. */
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  - sort parts:Immutable_array Uint32 from off:Int count n:Int index k:Int reply r:Psort_reducer <-
+  // The bucket @k is the slice [@off, @off + @n) of @parts: copied into a fresh array, sorted, sent back.
+  ( + s0,s1,s2,t,p:Int
+    + a:One Array Uint32
+    + v:Uint32
+    + tmp:Array Uint32
+    + c0,c1,c2:Array Int
+    a := Array Uint32 .create n
+    0.to (n - 1) do { i:Int
+      a.at i put (parts.at (off + i))
+    }
+    tmp := Array Uint32 .create n
+    c0 := Array Int .create 1024
+    c1 := Array Int .create 1024
+    c2 := Array Int .create 512
+    0.to (n - 1) do { i:Int
+      v := a.at i
+      c0.at ((v & 1023).to_int) put (c0.at ((v & 1023).to_int) + 1)
+      c1.at (((v >> 10) & 1023).to_int) put (c1.at (((v >> 10) & 1023).to_int) + 1)
+      c2.at (((v >> 20) & 511).to_int) put (c2.at (((v >> 20) & 511).to_int) + 1)
+    }
+    0.to 1023 do { i:Int
+      t := c0.at i
+      c0.at i put s0
+      s0 := s0 + t
+      t := c1.at i
+      c1.at i put s1
+      s1 := s1 + t
+    }
+    0.to 511 do { i:Int
+      t := c2.at i
+      c2.at i put s2
+      s2 := s2 + t
+    }
+    0.to (n - 1) do { i:Int
+      v := a.at i
+      p := c0.at ((v & 1023).to_int)
+      tmp.at p put v
+      c0.at ((v & 1023).to_int) put (p + 1)
+    }
+    0.to (n - 1) do { i:Int
+      v := tmp.at i
+      p := c1.at (((v >> 10) & 1023).to_int)
+      a.at p put v
+      c1.at (((v >> 10) & 1023).to_int) put (p + 1)
+    }
+    0.to (n - 1) do { i:Int
+      v := a.at i
+      p := c2.at (((v >> 20) & 511).to_int)
+      tmp.at p put v
+      c2.at (((v >> 20) & 511).to_int) put (p + 1)
+    }
+    0.to (n - 1) do { i:Int
+      a.at i put (tmp.at i)
+    }
+    r.done a index k
+  )

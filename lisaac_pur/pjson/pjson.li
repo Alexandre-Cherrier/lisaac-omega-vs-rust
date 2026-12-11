@@ -1,0 +1,207 @@
+Header
+  + name := Pjson
+/* JSON validator in pure Lisaac Ω (no C between backticks): the same recursive descent as ljson,
+   which checks the structure and counts the objects, arrays, strings and numbers, without
+   building them. Strings are scanned byte by byte (no hand-written SIMD).
+   Usage: pjson file.json. Compile with: lisaac pjson -hyper_boost. */
+
+Public
+
+  + buf:C_array Uint8
+
+  + obj_count:Int
+  + arr_count:Int
+  + str_count:Int
+  + num_count:Int
+
+  - main <-
+  ( + f:Pointer
+    + size,p:Int
+    + path:String_alias
+    (Command_args.count < 2).if {
+      Out # "Usage: pjson file.json\n"
+      System.exit 1
+    }
+    path := Command_args.at 1
+    f := File_utils.open_read path
+    (f = NULL).if {
+      Out # "Error: cannot open file\n"
+      System.exit 1
+    }
+    size := File_utils.size f
+    // 64 zero bytes after the end: the parser stops on a 0 byte.
+    buf := C_array Uint8 .create (size + 64)
+    File_utils.force_read_raw f in buf size size
+    File_utils.close f
+    p := parse_value 0
+    (p >= 0).if {
+      Out # "Valid JSON | objects: " # obj_count # ", arrays: " # arr_count
+      Out # ", strings: " # str_count # ", numbers: " # num_count # '\n'
+    } else {
+      Out # "Invalid JSON\n"
+      System.exit 1
+    }
+  )
+
+  // A parse function takes the index of the first byte and gives the index after the value,
+  // or -1 for an error.
+
+  - skip_ws p:Int :Int <-
+  ( + i,c:Int
+    i := p
+    c := buf.at i .to_int
+    {(c = 32) || {c = 10} || {c = 13} || {c = 9}}.while_do {
+      i := i + 1
+      c := buf.at i .to_int
+    }
+    i
+  )
+
+  - parse_string p:Int :Int <-
+  ( + i,c,result:Int
+    i := p + 1
+    result := -2
+    {result = -2}.while_do {
+      // Skip the ordinary bytes, then look at the one which stops.
+      c := buf.at i .to_int
+      {(c != 34) && {c != 92} && {c != 0}}.while_do {
+        i := i + 1
+        c := buf.at i .to_int
+      }
+      (c = 34).if {
+        str_count := str_count + 1
+        result := i + 1
+      }.elseif {c = 0} then {
+        result := -1
+      } else {
+        i := i + 2
+      }
+    }
+    result
+  )
+
+  - is_digit c:Int :Boolean <- (c >= 48) && {c <= 57}
+
+  - parse_number p:Int :Int <-
+  ( + i,c:Int
+    i := p
+    (buf.at i .to_int = 45).if { i := i + 1; }
+    {is_digit (buf.at i .to_int)}.while_do { i := i + 1; }
+    (buf.at i .to_int = 46).if {
+      i := i + 1
+      {is_digit (buf.at i .to_int)}.while_do { i := i + 1; }
+    }
+    c := buf.at i .to_int
+    ((c = 101) || {c = 69}).if {
+      i := i + 1
+      c := buf.at i .to_int
+      ((c = 43) || {c = 45}).if { i := i + 1; }
+      {is_digit (buf.at i .to_int)}.while_do { i := i + 1; }
+    }
+    (i = p).if {
+      i := -1
+    } else {
+      num_count := num_count + 1
+    }
+    i
+  )
+
+  - parse_object p:Int :Int <-
+  ( + i,result:Int
+    obj_count := obj_count + 1
+    i := skip_ws (p + 1)
+    (buf.at i .to_int = 125).if {
+      result := i + 1
+    } else {
+      result := -2
+      {result = -2}.while_do {
+        i := skip_ws i
+        (buf.at i .to_int != 34).if {
+          result := -1
+        } else {
+          i := parse_string i
+          (i < 0).if {
+            result := -1
+          } else {
+            i := skip_ws i
+            (buf.at i .to_int != 58).if {
+              result := -1
+            } else {
+              i := parse_value (i + 1)
+              (i < 0).if {
+                result := -1
+              } else {
+                i := skip_ws i
+                (buf.at i .to_int = 44).if {
+                  i := i + 1
+                }.elseif {buf.at i .to_int = 125} then {
+                  result := i + 1
+                } else {
+                  result := -1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    result
+  )
+
+  - parse_array p:Int :Int <-
+  ( + i,result:Int
+    arr_count := arr_count + 1
+    i := skip_ws (p + 1)
+    (buf.at i .to_int = 93).if {
+      result := i + 1
+    } else {
+      result := -2
+      {result = -2}.while_do {
+        i := parse_value i
+        (i < 0).if {
+          result := -1
+        } else {
+          i := skip_ws i
+          (buf.at i .to_int = 44).if {
+            i := i + 1
+          }.elseif {buf.at i .to_int = 93} then {
+            result := i + 1
+          } else {
+            result := -1
+          }
+        }
+      }
+    }
+    result
+  )
+
+  - is_word w:String_alias at p:Int :Boolean <-
+  ( + ok:Boolean
+    ok := True
+    0.to (w.count - 1) do { k:Int
+      (buf.at (p + k) .to_int != w.at k .to_int).if { ok := False; }
+    }
+    ok
+  )
+
+  - parse_value p:Int :Int <-
+  ( + i,c,result:Int
+    i := skip_ws p
+    c := buf.at i .to_int
+    (c = 123).if {
+      result := parse_object i
+    }.elseif {c = 91} then {
+      result := parse_array i
+    }.elseif {c = 34} then {
+      result := parse_string i
+    }.elseif {(c = 116) && {is_word "true" at i}} then {
+      result := i + 4
+    }.elseif {(c = 102) && {is_word "false" at i}} then {
+      result := i + 5
+    }.elseif {(c = 110) && {is_word "null" at i}} then {
+      result := i + 4
+    } else {
+      result := parse_number i
+    }
+    result
+  )

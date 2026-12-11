@@ -1,0 +1,66 @@
+Header
+  - name := Psort_reducer
+/* Active object: receives the sorted buckets, stops the clock when the last one is there, then
+   checks the order (inside each bucket and between buckets). */
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  + remaining:Int
+  + n_size:Int
+  + t_start:Uint64
+  + t_end:Uint64
+  + check:Uint64
+  + sum:Uint64
+  + sorted:Boolean
+  + lows:Array Uint32
+  + highs:Array Uint32
+  + sizes:Array Int
+
+  - init (workers, n:Int) start ts:Uint64 check c:Uint64 <-
+  (
+    check := c
+    remaining := workers
+    n_size := n
+    t_start := ts
+    sorted := True
+    lows := Array Uint32 .create workers
+    highs := Array Uint32 .create workers
+    sizes := Array Int .create workers
+  )
+
+  - done a:One Array Uint32 index k:Int <-
+  ( + dt:Real
+    + total:Int
+    remaining := remaining - 1
+    (remaining = 0).if { t_end := Clock.nanoseconds; }
+    sizes.at k put (a.count)
+    (a.count > 0).if {
+      lows.at k put (a.at 0)
+      highs.at k put (a.at (a.count - 1))
+      0.to (a.count - 1) do { i:Int
+        sum := sum + a.at i
+      }
+      1.to (a.count - 1) do { i:Int
+        (a.at (i - 1) > a.at i).if { sorted := False; }
+      }
+    }
+    (remaining = 0).if {
+      0.to (sizes.count - 1) do { i:Int
+        total := total + sizes.at i
+      }
+      (total != n_size).if { sorted := False; }
+      (sum != check).if { sorted := False; }
+      1.to (lows.count - 1) do { i:Int
+        ((sizes.at i > 0) && {sizes.at (i - 1) > 0} && {highs.at (i - 1) > lows.at i}).if { sorted := False; }
+      }
+      dt := (t_end - t_start).to_real / 1_000_000.0
+      Out # "psort (" # n_size # " uint32, 8 workers, pure Lisaac): "
+      dt.print_format_c "%.2f"
+      Out # " ms | verified="
+      (sorted).if { Out # "OK\n"; } else { Out # "FAIL\n"; }
+    }
+  )

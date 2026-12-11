@@ -1,0 +1,55 @@
+Header
+  + name := Pcsv
+/* Sum of one column of a CSV file, in pure Lisaac Ω (no C between backticks). Same algorithm as
+   lcsv: the file is read in one block, cut into 8 slices at line ends, and 8 @Pcsv_worker
+   universes parse their slice in parallel; a @Pcsv_reducer adds the partial results.
+   Usage: pcsv file.csv column [workers]. Compile with: lisaac pcsv -cop -hyper_boost. */
+
+Public
+
+  - main <-
+  ( + path:String_alias
+    + f:Pointer
+    + size,col,workers,start,slice,s0,s1:Int
+    + raw:C_array Uint8
+    + data:Immutable_array Uint8
+    + red:Pcsv_reducer
+    (Command_args.count < 3).if {
+      Out # "Usage: pcsv file.csv column [workers]\n"
+      System.exit 1
+    }
+    path := Command_args.at 1
+    col := Command_args.at 2.to_int
+    workers := 8
+    (Command_args.count > 3).if { workers := Command_args.at 3.to_int; }
+    f := File_utils.open_read path
+    (f = NULL).if {
+      Out # "Error: cannot open " # path # "\n"
+      System.exit 1
+    }
+    size := File_utils.size f
+    raw := C_array Uint8 .create (size + 1)
+    File_utils.force_read_raw f in raw size size
+    File_utils.close f
+    // The buffer filled by the file read is seen as shared by the COP analysis: an immutable
+    // copy is needed to give it to the workers.
+    data := Immutable_array Uint8 .create size with { i:Int; raw.at i }
+    // Skip the header line.
+    {(start < size) && {data.at start != 10}}.while_do { start := start + 1; }
+    start := start + 1
+    red := Pcsv_reducer.new
+    red.expect workers
+    slice := (size - start) / workers
+    s0 := start
+    0.to (workers - 1) do { k:Int
+      (k = workers - 1).if {
+        s1 := size
+      } else {
+        s1 := s0 + slice
+        {(s1 < size) && {data.at s1 != 10}}.while_do { s1 := s1 + 1; }
+        (s1 < size).if { s1 := s1 + 1; }
+      }
+      Pcsv_worker.new.process data from s0 to s1 column col reply red
+      s0 := s1
+    }
+  )

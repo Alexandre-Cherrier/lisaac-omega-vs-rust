@@ -1,0 +1,23 @@
+Header
+  + name := Pio
+// Measures only: read the file, then (mode 1) the immutable copy, as pcsv does.
+Public
+  - main <-
+  ( + f:Pointer
+    + size,mode,s:Int
+    + raw:C_array Uint8
+    + data:Immutable_array Uint8
+    mode := Command_args.at 2.to_int
+    f := File_utils.open_read (Command_args.at 1)
+    size := File_utils.size f
+    raw := C_array Uint8 .create (size + 1)
+    File_utils.force_read_raw f in raw size size
+    File_utils.close f
+    (mode = 1).if {
+      data := Immutable_array Uint8 .create size with { i:Int; raw.at i }
+      s := data.at (size / 2) .to_int
+    } else {
+      s := raw.at (size / 2) .to_int
+    }
+    Out # s # '\n'
+  )

@@ -1,0 +1,31 @@
+Header
+  - name := Pcsv_reducer
+// Active object: adds the partial results of the workers.
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  + expected:Int
+  + received:Int
+  + rows:Int
+  + sum:Real
+
+  - expect n:Int <-
+  (
+    expected := n
+  )
+
+  - partial (r:Int, s:Real) <-
+  (
+    received := received + 1
+    rows := rows + r
+    sum := sum + s
+    (received = expected).if {
+      Out # "Rows: " # rows # " | Sum: "
+      sum.print_format_c "%.4f"
+      Out # '\n'
+    }
+  )

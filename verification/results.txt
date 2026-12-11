@@ -1,0 +1,20 @@
+--- sort
+Lisaac lsort (radix, 8 threads)            median     87.0 ms  min     77.1  max     95.5  (interne)
+Rust radix (same algo, 8 threads)          median     69.8 ms  min     64.9  max     89.3  (interne)
+C++ radix (same algo, 8 threads)           median     59.0 ms  min     55.6  max     65.5  (interne)
+Rust sort_unstable (1 thread)              median    192.2 ms  min    170.8  max    220.6  (interne)
+--- csv
+Lisaac lcsv (8 workers)                    median     28.8 ms  min     26.6  max     55.1  (processus entier)
+Rust rcsv (same algo, 8 threads)           median     31.7 ms  min     26.9  max     36.7  (processus entier)
+Rust rcsv (same algo, 1 thread)            median     49.4 ms  min     43.9  max     60.3  (processus entier)
+--- json
+Lisaac ljson (validator)                   median     59.1 ms  min     52.6  max     76.6  (processus entier)
+Rust rjson (same validator)                median     62.7 ms  min     56.9  max     80.1  (processus entier)
+Rust serde_json (full DOM)                 median    612.5 ms  min    487.4  max   1114.5  (processus entier)
+--- ray
+Lisaac lray (8 workers, fast-math)         median     17.3 ms  min     14.6  max     20.6  (processus entier)
+Rust rray (8 threads, no fast-math)        median     21.9 ms  min     18.3  max     34.4  (processus entier)
+--- llama
+Lisaac lllama (AVX2 intrinsics)            median    844.6 ms  min    769.8  max   1349.4  (interne)
+Rust rllama (safe Rust, no intrinsics)     median    827.3 ms  min    711.2  max   1339.1  (interne)
+C llama2.c run.c (1 thread)                median    926.6 ms  min    827.5  max   1109.0  (processus entier)

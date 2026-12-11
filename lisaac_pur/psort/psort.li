@@ -1,0 +1,66 @@
+Header
+  + name := Psort
+/* Parallel radix sort of @n random 32-bit integers, in pure Lisaac Ω (no C between backticks).
+   Same algorithm as lsort: a first pass splits the numbers into 8 buckets by their 3 top bits,
+   then 8 @Psort_worker universes sort their bucket (LSD radix, 10/10/9 bits) in parallel.
+   Compile with: lisaac psort -cop -hyper_boost. */
+
+Public
+
+  - main <-
+  ( + n,workers,b,v:Int
+    + rng,mult:Uint64
+    + x:Uint32
+    + src:Array Uint32
+    + counts,cur,offsets:Array Int
+    + dst:C_array Uint32
+    + parts:Immutable_array Uint32
+    + red:Psort_reducer
+    + ws:Array Psort_worker
+    + t0,check:Uint64
+    n := 10_000_000
+    (Command_args.count > 1).if { n := Command_args.at 1.to_int; }
+    workers := 8
+    ws := Array Psort_worker .create_with_capacity workers
+    0.to (workers - 1) do { k:Int
+      ws.add_last (Psort_worker.new)
+    }
+    src := Array Uint32 .create n
+    rng := 0123456789ABCDEF0h.to_raw_uint64
+    mult := 02545F4914F6CDD1Dh.to_raw_uint64
+    0.to (n - 1) do { i:Int
+      rng := rng ^ (rng >> 12)
+      rng := rng ^ (rng << 25)
+      rng := rng ^ (rng >> 27)
+      src.at i put (((rng * mult) >> 32).to_raw_uint32)
+    }
+    0.to (n - 1) do { i:Int
+      check := check + src.at i
+    }
+    t0 := Clock.nanoseconds
+    counts := Array Int .create 8
+    0.to (n - 1) do { i:Int
+      b := (src.at i >> 29).to_int
+      counts.at b put (counts.at b + 1)
+    }
+    offsets := Array Int .create 8
+    cur := Array Int .create 8
+    1.to 7 do { k:Int
+      offsets.at k put (offsets.at (k - 1) + counts.at (k - 1))
+      cur.at k put (offsets.at k)
+    }
+    dst := C_array Uint32 .create n
+    0.to (n - 1) do { i:Int
+      x := src.at i
+      b := (x >> 29).to_int
+      v := cur.at b
+      dst.at v put x
+      cur.at b put (v + 1)
+    }
+    parts := Immutable_array Uint32 .create_from dst count n
+    red := Psort_reducer.new
+    red.init (workers, n) start t0 check check
+    0.to (workers - 1) do { k:Int
+      ws.at k .sort parts from (offsets.at k) count (counts.at k) index k reply red
+    }
+  )

@@ -1,0 +1,383 @@
+Header
+  + name := Pllama
+/* Llama 2 inference (llama2.c checkpoints: stories15M.bin + tokenizer.bin) in pure Lisaac Ω, with
+   no C between backticks: the same forward pass and the same greedy decoding as lllama, on one
+   thread. The weights are the bytes of the file, seen as an array of @Real32 by a @Cast (the
+   primitive the library uses for SHA). The matrix-vector product keeps 16 independent sums
+   (plain arithmetic: no SIMD intrinsics); the compiler is free to vectorize it.
+   Usage: pllama model.bin tokenizer.bin steps. Compile with: lisaac pllama -hyper_boost. */
+
+Public
+
+  + dim:Int
+  + hidden:Int
+  + n_layers:Int
+  + n_heads:Int
+  + n_kv:Int
+  + vocab:Int
+  + seq_len:Int
+  + head_size:Int
+  + kv_dim:Int
+  + kv_mul:Int
+
+  + w:C_array Real32
+  // The whole checkpoint as floats; the tensors are at the offsets below.
+
+  + o_emb:Int
+  + o_rms_att:Int
+  + o_wq:Int
+  + o_wk:Int
+  + o_wv:Int
+  + o_wo:Int
+  + o_rms_ffn:Int
+  + o_w1:Int
+  + o_w2:Int
+  + o_w3:Int
+  + o_rms_final:Int
+  + o_wcls:Int
+
+  + x:C_array Real32
+  + xb:C_array Real32
+  + xb2:C_array Real32
+  + hb:C_array Real32
+  + hb2:C_array Real32
+  + q:C_array Real32
+  + att:C_array Real32
+  + logits:C_array Real32
+  + key_cache:C_array Real32
+  + value_cache:C_array Real32
+
+  + tok:C_array Uint8
+  + tok_off:Array Int
+  + tok_len:Array Int
+
+  - read_file path:String :(C_array Uint8, Int) <-
+  ( + f:Pointer
+    + size:Int
+    + raw:C_array Uint8
+    f := File_utils.open_read path
+    (f = NULL).if {
+      Out # "Error: cannot open " # path # "\n"
+      System.exit 1
+    }
+    size := File_utils.size f
+    raw := C_array Uint8 .create (size + 4)
+    File_utils.force_read_raw f in raw size size
+    File_utils.close f
+    (raw, size)
+  )
+
+  - int32_at p:Int :Int <-
+  // The little-endian 32-bit integer at the byte @p of the tokenizer.
+  ( + v:Int
+    v := tok.at p .to_int | (tok.at (p + 1) .to_int << 8) | (tok.at (p + 2) .to_int << 16) | (tok.at (p + 3) .to_int << 24)
+    (v >= 080000000h).if { v := v - 0100000000h; }
+    v
+  )
+
+  - load (model, tokenizer:String) <-
+  ( + raw:C_array Uint8
+    + cfg:C_array Int32
+    + size,shared,p,len:Int
+    (raw, size) := read_file model
+    cfg := Cast (C_array Uint8) To (C_array Int32).on raw
+    dim := cfg.at 0 .to_int
+    hidden := cfg.at 1 .to_int
+    n_layers := cfg.at 2 .to_int
+    n_heads := cfg.at 3 .to_int
+    n_kv := cfg.at 4 .to_int
+    vocab := cfg.at 5 .to_int
+    seq_len := cfg.at 6 .to_int
+    (vocab > 0).if { shared := 1; } else { vocab := - vocab; }
+    head_size := dim / n_heads
+    kv_dim := dim * n_kv / n_heads
+    kv_mul := n_heads / n_kv
+    w := Cast (C_array Uint8) To (C_array Real32).on raw
+    p := 7
+    o_emb := p
+    p := p + vocab * dim
+    o_rms_att := p
+    p := p + n_layers * dim
+    o_wq := p
+    p := p + n_layers * dim * dim
+    o_wk := p
+    p := p + n_layers * dim * kv_dim
+    o_wv := p
+    p := p + n_layers * dim * kv_dim
+    o_wo := p
+    p := p + n_layers * dim * dim
+    o_rms_ffn := p
+    p := p + n_layers * dim
+    o_w1 := p
+    p := p + n_layers * dim * hidden
+    o_w2 := p
+    p := p + n_layers * hidden * dim
+    o_w3 := p
+    p := p + n_layers * dim * hidden
+    o_rms_final := p
+    p := p + dim
+    p := p + seq_len * head_size
+    (shared = 1).if { o_wcls := o_emb; } else { o_wcls := p; }
+    x := C_array Real32 .create dim
+    xb := C_array Real32 .create dim
+    xb2 := C_array Real32 .create dim
+    hb := C_array Real32 .create hidden
+    hb2 := C_array Real32 .create hidden
+    q := C_array Real32 .create dim
+    att := C_array Real32 .create (n_heads * seq_len)
+    logits := C_array Real32 .create vocab
+    key_cache := C_array Real32 .create (n_layers * seq_len * kv_dim)
+    value_cache := C_array Real32 .create (n_layers * seq_len * kv_dim)
+    // The tokenizer: for each token, a score (4 bytes), a length (4 bytes) and the bytes.
+    (tok, size) := read_file tokenizer
+    tok_off := Array Int .create vocab
+    tok_len := Array Int .create vocab
+    p := 4
+    0.to (vocab - 1) do { i:Int
+      p := p + 4
+      len := int32_at p
+      p := p + 4
+      tok_off.at i put p
+      tok_len.at i put len
+      p := p + len
+    }
+  )
+
+  - matmul (o:C_array Real32, oo:Int, xv:C_array Real32, wo:Int, n:Int, d:Int) <-
+  // o[oo + i] = sum of w[wo + i * n + j] * xv[j] for j in [0, n), i in [0, d).
+  ( + base,j:Int
+    + wt:C_array Real32
+    + s,a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15:Real32
+    wt := w
+    0.to (d - 1) do { i:Int
+      base := wo + i * n
+      a0 := 0.0
+      a1 := 0.0
+      a2 := 0.0
+      a3 := 0.0
+      a4 := 0.0
+      a5 := 0.0
+      a6 := 0.0
+      a7 := 0.0
+      a8 := 0.0
+      a9 := 0.0
+      a10 := 0.0
+      a11 := 0.0
+      a12 := 0.0
+      a13 := 0.0
+      a14 := 0.0
+      a15 := 0.0
+      j := 0
+      {j + 15 < n}.while_do {
+        a0 := a0 + wt.at (base + j) * xv.at j
+        a1 := a1 + wt.at (base + j + 1) * xv.at (j + 1)
+        a2 := a2 + wt.at (base + j + 2) * xv.at (j + 2)
+        a3 := a3 + wt.at (base + j + 3) * xv.at (j + 3)
+        a4 := a4 + wt.at (base + j + 4) * xv.at (j + 4)
+        a5 := a5 + wt.at (base + j + 5) * xv.at (j + 5)
+        a6 := a6 + wt.at (base + j + 6) * xv.at (j + 6)
+        a7 := a7 + wt.at (base + j + 7) * xv.at (j + 7)
+        a8 := a8 + wt.at (base + j + 8) * xv.at (j + 8)
+        a9 := a9 + wt.at (base + j + 9) * xv.at (j + 9)
+        a10 := a10 + wt.at (base + j + 10) * xv.at (j + 10)
+        a11 := a11 + wt.at (base + j + 11) * xv.at (j + 11)
+        a12 := a12 + wt.at (base + j + 12) * xv.at (j + 12)
+        a13 := a13 + wt.at (base + j + 13) * xv.at (j + 13)
+        a14 := a14 + wt.at (base + j + 14) * xv.at (j + 14)
+        a15 := a15 + wt.at (base + j + 15) * xv.at (j + 15)
+        j := j + 16
+      }
+      s := ((((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7))) + (((a8 + a9) + (a10 + a11)) + ((a12 + a13) + (a14 + a15))))
+      {j < n}.while_do {
+        s := s + wt.at (base + j) * xv.at j
+        j := j + 1
+      }
+      o.at (oo + i) put s
+    }
+  )
+
+  - rmsnorm (o:C_array Real32, xv:C_array Real32, wo:Int) <-
+  ( + ss,one,eps:Real32
+    + wt:C_array Real32
+    wt := w
+    one := 1.0
+    eps := 0.00001
+    0.to (dim - 1) do { j:Int
+      ss := ss + xv.at j * xv.at j
+    }
+    ss := one / (ss / dim.to_real32 + eps).sqrt
+    0.to (dim - 1) do { j:Int
+      o.at j put (wt.at (wo + j) * (ss * xv.at j))
+    }
+  )
+
+  - softmax (a:C_array Real32, off:Int, size:Int) <-
+  ( + m,sum,one:Real32
+    one := 1.0
+    m := a.at off
+    1.to (size - 1) do { i:Int
+      (a.at (off + i) > m).if { m := a.at (off + i); }
+    }
+    0.to (size - 1) do { i:Int
+      a.at (off + i) put ((a.at (off + i) - m).exp)
+      sum := sum + a.at (off + i)
+    }
+    sum := one / sum
+    0.to (size - 1) do { i:Int
+      a.at (off + i) put (a.at (off + i) * sum)
+    }
+  )
+
+  - forward (token, pos:Int) <-
+  ( + loff,kpos,ho,ao,ko,base,hd,i:Int
+    + one,zero,ten_k,freq,val,fcr,fci,v0,v1,score,a,hs_sqrt,hv:Real32
+    one := 1.0
+    zero := 0.0
+    ten_k := 10000.0
+    hs_sqrt := head_size.to_real32.sqrt
+    0.to (dim - 1) do { j:Int
+      x.at j put (w.at (o_emb + token * dim + j))
+    }
+    0.to (n_layers - 1) do { l:Int
+      rmsnorm (xb, x, o_rms_att + l * dim)
+      loff := l * seq_len * kv_dim
+      kpos := loff + pos * kv_dim
+      matmul (q, 0, xb, o_wq + l * dim * dim, dim, dim)
+      matmul (key_cache, kpos, xb, o_wk + l * dim * kv_dim, dim, kv_dim)
+      matmul (value_cache, kpos, xb, o_wv + l * dim * kv_dim, dim, kv_dim)
+      // Rotary position embedding of q and k.
+      0.to (dim / 2 - 1) do { ii:Int
+        i := 2 * ii
+        hd := i % head_size
+        freq := one / ten_k.pow (hd.to_real32 / head_size.to_real32)
+        val := pos.to_real32 * freq
+        fcr := val.cos
+        fci := val.sin
+        v0 := q.at i
+        v1 := q.at (i + 1)
+        q.at i put (v0 * fcr - v1 * fci)
+        q.at (i + 1) put (v0 * fci + v1 * fcr)
+        (i < kv_dim).if {
+          v0 := key_cache.at (kpos + i)
+          v1 := key_cache.at (kpos + i + 1)
+          key_cache.at (kpos + i) put (v0 * fcr - v1 * fci)
+          key_cache.at (kpos + i + 1) put (v0 * fci + v1 * fcr)
+        }
+      }
+      // Attention, head by head.
+      0.to (n_heads - 1) do { h:Int
+        ho := h * head_size
+        ao := h * seq_len
+        ko := (h / kv_mul) * head_size
+        0.to pos do { t:Int
+          score := zero
+          base := loff + t * kv_dim + ko
+          0.to (head_size - 1) do { k:Int
+            score := score + q.at (ho + k) * key_cache.at (base + k)
+          }
+          att.at (ao + t) put (score / hs_sqrt)
+        }
+        softmax (att, ao, pos + 1)
+        0.to (head_size - 1) do { k:Int
+          xb.at (ho + k) put zero
+        }
+        0.to pos do { t:Int
+          a := att.at (ao + t)
+          base := loff + t * kv_dim + ko
+          0.to (head_size - 1) do { k:Int
+            xb.at (ho + k) put (xb.at (ho + k) + a * value_cache.at (base + k))
+          }
+        }
+      }
+      matmul (xb2, 0, xb, o_wo + l * dim * dim, dim, dim)
+      0.to (dim - 1) do { j:Int
+        x.at j put (x.at j + xb2.at j)
+      }
+      // Feed-forward (SwiGLU).
+      rmsnorm (xb, x, o_rms_ffn + l * dim)
+      matmul (hb, 0, xb, o_w1 + l * dim * hidden, dim, hidden)
+      matmul (hb2, 0, xb, o_w3 + l * dim * hidden, dim, hidden)
+      0.to (hidden - 1) do { j:Int
+        hv := hb.at j
+        hv := hv * (one / (one + (zero - hv).exp))
+        hb.at j put (hv * hb2.at j)
+      }
+      matmul (xb, 0, hb, o_w2 + l * hidden * dim, hidden, dim)
+      0.to (dim - 1) do { j:Int
+        x.at j put (x.at j + xb.at j)
+      }
+    }
+    rmsnorm (x, x, o_rms_final)
+    matmul (logits, 0, x, o_wcls, dim, vocab)
+  )
+
+  - hex c:Int :Int <-
+  ( + r:Int
+    (c <= 57).if { r := c - 48; }.elseif {c <= 70} then { r := c - 55; } else { r := c - 87; }
+    r
+  )
+
+  - print_token k:Int <-
+  ( + p,len:Int
+    p := tok_off.at k
+    len := tok_len.at k
+    ((len = 6) && {tok.at p .to_int = 60} && {tok.at (p + 1) .to_int = 48} && {tok.at (p + 2) .to_int = 120}).if {
+      // A raw byte, written <0xHH>.
+      Out # ((hex (tok.at (p + 3) .to_int) * 16 + hex (tok.at (p + 4) .to_int)).to_char)
+    } else {
+      0.to (len - 1) do { i:Int
+        Out # (tok.at (p + i) .to_int .to_char)
+      }
+    }
+  )
+
+  - generate (steps:Int) :(Int, Uint64) <-
+  // Greedy decoding from the BOS token: the number of tokens and the time at the end.
+  ( + token,pos,next:Int
+    + best:Real32
+    + stop:Boolean
+    token := 1
+    {(pos < steps) && {! stop}}.while_do {
+      forward (token, pos)
+      next := 0
+      best := logits.at 0
+      1.to (vocab - 1) do { i:Int
+        (logits.at i > best).if {
+          best := logits.at i
+          next := i
+        }
+      }
+      (next = 1).if {
+        stop := True
+      } else {
+        print_token next
+        token := next
+        pos := pos + 1
+      }
+    }
+    // Time.gettimeofday (in microseconds): Clock.nanoseconds, used twice in one C function,
+    // does not compile (a C variable declared twice).
+    (pos, Time.gettimeofday)
+  )
+
+  - main <-
+  ( + steps,pos:Int
+    + t0,t1:Uint64
+    + dt:Real
+    (Command_args.count < 3).if {
+      Out # "Usage: pllama model.bin tokenizer.bin [steps]\n"
+      System.exit 1
+    }
+    steps := 200
+    (Command_args.count > 3).if { steps := Command_args.at 3.to_int; }
+    load (Command_args.at 1, Command_args.at 2)
+    ((steps <= 0) || {steps > seq_len}).if { steps := seq_len; }
+    t0 := Time.gettimeofday
+    (pos, t1) := generate steps
+    dt := (t1 - t0).to_real / 1_000_000.0
+    Out # "\n\n--- pllama (pure Lisaac) ---\nGenerated " # pos # " tokens in "
+    (dt * 1000.0).print_format_c "%.2f"
+    Out # " ms -> "
+    (pos.to_real / dt).print_format_c "%.2f"
+    Out # " tokens/sec\n"
+  )

@@ -1,0 +1,157 @@
+Header
+  - name := Pray_worker
+/* Active object: renders the rows [@y_start, @y_end] (4 spheres, the last one is the ground
+   with a checkerboard; diffuse and specular light; a sky gradient) in a fresh buffer, which
+   goes to the collector. */
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  - render (y_start, y_end, w, h:Int) reply c:Pray_collector <-
+  ( + buf:One Array Uint8
+    + sx,sy,sz,sr2,cr,cg,cb:Array Real32
+    + inv_w,inv_h,aspect,ox,oy,oz,lx,ly,lz:Real32
+    + v,u,dx,dy,dz,inv_len,t_min,ocx,ocy,ocz,b,cc,disc,t:Real32
+    + r_col,g_col,b_col,hx,hy,hz,nx,ny,nz,n_inv,diff,dot,rx,ry,rz,s,s2,s4,s8,s16,spec:Real32
+    + zero,half,one,two,four,c255:Real32
+    + hit,chk,row:Int
+    zero := 0.0
+    half := 0.5
+    one := 1.0
+    two := 2.0
+    four := 4.0
+    c255 := 255.0
+    sx := Array Real32 .create 4
+    sy := Array Real32 .create 4
+    sz := Array Real32 .create 4
+    sr2 := Array Real32 .create 4
+    cr := Array Real32 .create 4
+    cg := Array Real32 .create 4
+    cb := Array Real32 .create 4
+    sx.at 1 put (-1.3)
+    sx.at 2 put 1.3
+    sy.at 1 put 0.2
+    sy.at 2 put 0.2
+    sy.at 3 put (-100.8)
+    sz.at 0 put (-1.0)
+    sz.at 1 put (-1.5)
+    sz.at 2 put (-1.5)
+    sz.at 3 put (-1.0)
+    sr2.at 0 put 0.64
+    sr2.at 1 put 0.36
+    sr2.at 2 put 0.36
+    sr2.at 3 put 10000.0
+    cr.at 0 put 0.9
+    cr.at 1 put 0.25
+    cr.at 2 put 0.25
+    cr.at 3 put 0.85
+    cg.at 0 put 0.25
+    cg.at 1 put 0.85
+    cg.at 2 put 0.45
+    cg.at 3 put 0.85
+    cb.at 0 put 0.25
+    cb.at 1 put 0.4
+    cb.at 2 put 0.95
+    cb.at 3 put 0.85
+    inv_w := one / w.to_real32
+    inv_h := one / h.to_real32
+    aspect := w.to_real32 * inv_h
+    ox := 0.0
+    oy := 0.5
+    oz := 2.5
+    lx := 0.37139067
+    ly := 0.74278135
+    lz := 0.55708601
+    buf := Array Uint8 .create ((y_end - y_start + 1) * w * 3)
+    y_start.to y_end do { py:Int
+      row := (py - y_start) * w * 3
+      v := (half - py.to_real32 * inv_h) * two
+      0.to (w - 1) do { px:Int
+        u := (px.to_real32 * inv_w - half) * aspect * two
+        dx := u
+        dy := v
+        dz := -1.8
+        inv_len := one / (dx * dx + dy * dy + dz * dz).sqrt
+        dx := dx * inv_len
+        dy := dy * inv_len
+        dz := dz * inv_len
+        t_min := 1000000.0
+        hit := -1
+        0.to 3 do { i:Int
+          ocx := ox - sx.at i
+          ocy := oy - sy.at i
+          ocz := oz - sz.at i
+          b := two * (ocx * dx + ocy * dy + ocz * dz)
+          cc := ocx * ocx + ocy * ocy + ocz * ocz - sr2.at i
+          disc := b * b - four * cc
+          (disc > zero).if {
+            t := (zero - b - disc.sqrt) * half
+            ((t > 0.001) && {t < t_min}).if {
+              t_min := t
+              hit := i
+            }
+          }
+        }
+        (hit < 0).if {
+          t := half * (dy + one)
+          r_col := (one - t) + t * 0.4
+          g_col := (one - t) + t * 0.7
+          b_col := (one - t) + t * one
+        } else {
+          hx := ox + dx * t_min
+          hy := oy + dy * t_min
+          hz := oz + dz * t_min
+          (hit = 3).if {
+            chk := (hx.floor + hz.floor) & 1
+            (chk = 0).if {
+              r_col := 0.85
+              g_col := 0.85
+              b_col := 0.85
+            } else {
+              r_col := 0.2
+              g_col := 0.2
+              b_col := 0.25
+            }
+          } else {
+            r_col := cr.at hit
+            g_col := cg.at hit
+            b_col := cb.at hit
+          }
+          nx := hx - sx.at hit
+          ny := hy - sy.at hit
+          nz := hz - sz.at hit
+          n_inv := one / (nx * nx + ny * ny + nz * nz).sqrt
+          nx := nx * n_inv
+          ny := ny * n_inv
+          nz := nz * n_inv
+          diff := nx * lx + ny * ly + nz * lz
+          (diff < 0.05).if { diff := 0.05; }
+          dot := dx * nx + dy * ny + dz * nz
+          rx := dx - two * dot * nx
+          ry := dy - two * dot * ny
+          rz := dz - two * dot * nz
+          s := rx * lx + ry * ly + rz * lz
+          (s < zero).if { s := zero; }
+          // s^32 in 5 multiplications.
+          s2 := s * s
+          s4 := s2 * s2
+          s8 := s4 * s4
+          s16 := s8 * s8
+          spec := s16 * s16 * 0.6
+          r_col := r_col * diff + spec
+          (r_col > one).if { r_col := one; }
+          g_col := g_col * diff + spec
+          (g_col > one).if { g_col := one; }
+          b_col := b_col * diff + spec
+          (b_col > one).if { b_col := one; }
+        }
+        buf.at (row + px * 3) put ((r_col * c255).to_uint8)
+        buf.at (row + px * 3 + 1) put ((g_col * c255).to_uint8)
+        buf.at (row + px * 3 + 2) put ((b_col * c255).to_uint8)
+      }
+    }
+    c.rows buf first y_start
+  )

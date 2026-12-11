@@ -1,0 +1,30 @@
+--- sort
+Lisaac lsort (radix, 8 threads)            median     64.2 ms  min     61.1  max     68.0  (interne)
+Rust radix (same algo, 8 threads)          median     57.4 ms  min     54.0  max     62.9  (interne)
+C++ radix (same algo, 8 threads)           median     47.2 ms  min     45.2  max     50.8  (interne)
+Rust sort_unstable (1 thread)              median    135.8 ms  min    133.8  max    150.3  (interne)
+NumPy np.sort (1 thread)                   median     73.3 ms  min     72.0  max     82.3  (interne)
+--- csv
+Lisaac lcsv (8 workers)                    median     20.6 ms  min     19.9  max     21.8  (processus entier)
+Rust rcsv (same algo, 8 threads)           median     21.5 ms  min     19.7  max     23.3  (processus entier)
+Lisaac lcsv (pinned to 1 core)             median     36.6 ms  min     35.0  max     49.4  (processus entier)
+Rust rcsv (same algo, 1 thread)            median     35.8 ms  min     33.8  max     41.9  (processus entier)
+--- json
+Lisaac ljson (validator)                   median     43.1 ms  min     41.3  max     49.2  (processus entier)
+Rust rjson (same validator)                median     44.8 ms  min     42.1  max     48.4  (processus entier)
+Rust serde_json (full DOM)                 median    405.5 ms  min    358.3  max    452.8  (processus entier)
+--- ray
+Lisaac lray (8 workers, fast-math)         median     13.2 ms  min     11.2  max     14.9  (processus entier)
+Rust rray (8 threads, no fast-math)        median     15.7 ms  min     14.7  max     18.0  (processus entier)
+Lisaac lray (pinned to 1 core)             median     33.5 ms  min     32.5  max     38.3  (processus entier)
+Rust rray (1 thread)                       median     50.2 ms  min     48.8  max     55.3  (processus entier)
+Lisaac lray sans fast-math (8 workers)     median     14.1 ms  min     13.3  max     17.6  (processus entier)
+Lisaac lray sans fast-math (1 coeur)       median     40.9 ms  min     40.0  max     61.5  (processus entier)
+--- llama
+Lisaac lllama (AVX2 intrinsics)            median    489.5 ms  min    448.6  max    597.3  (interne)
+Rust rllama (safe Rust, no intrinsics)     median    499.2 ms  min    466.8  max    546.6  (interne)
+C llama2.c run.c (1 thread)                median    489.6 ms  min    469.2  max    541.5  (processus entier)
+--- csv
+Python csv.reader                          median    408.3 ms  min    398.1  max    411.9  (processus entier)
+--- json
+Python json.load                           median    920.6 ms  min    918.7  max    941.4  (processus entier)

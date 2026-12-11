@@ -1,0 +1,55 @@
+Header
+  - name := Pcsv_worker
+/* Active object: parses the lines of the slice [@s, @e) of the file and adds the numbers of the
+   column @col (same number parser as lcsv: digits, an optional sign and decimal part). */
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  - process data:Immutable_array Uint8 from s:Int to e:Int column col:Int reply r:Pcsv_reducer <-
+  ( + p,c,rows,d:Int
+    + sum,val,sign,frac:Real
+    p := s
+    {p < e}.while_do {
+      // Go to the column @col.
+      c := 0
+      {(c < col) && {p < e} && {data.at p != 10}}.while_do {
+        (data.at p = 44).if { c := c + 1; }
+        p := p + 1
+      }
+      ((c = col) && {p < e} && {data.at p != 10}).if {
+        val := 0.0
+        sign := 1.0
+        (data.at p = 45).if {
+          sign := -1.0
+          p := p + 1
+        }
+        d := data.at p .to_int - 48
+        {(p < e) && {d >= 0} && {d <= 9}}.while_do {
+          val := val * 10.0 + d.to_real
+          p := p + 1
+          (p < e).if { d := data.at p .to_int - 48; }
+        }
+        ((p < e) && {data.at p = 46}).if {
+          p := p + 1
+          frac := 0.1
+          d := data.at p .to_int - 48
+          {(p < e) && {d >= 0} && {d <= 9}}.while_do {
+            val := val + d.to_real * frac
+            frac := frac * 0.1
+            p := p + 1
+            (p < e).if { d := data.at p .to_int - 48; }
+          }
+        }
+        sum := sum + sign * val
+      }
+      // Go to the next line.
+      {(p < e) && {data.at p != 10}}.while_do { p := p + 1; }
+      p := p + 1
+      rows := rows + 1
+    }
+    r.partial (rows, sum)
+  )

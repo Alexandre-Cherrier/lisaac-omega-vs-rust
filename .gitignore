@@ -1,0 +1,11 @@
+# Generated binaries, C and images
+lisaac_pur/*/*.c
+lisaac_pur/psort/psort
+lisaac_pur/pcsv/pcsv
+lisaac_pur/pjson/pjson
+lisaac_pur/pray/pray
+lisaac_pur/pllama/pllama
+*.ppm
+rapport/*.html
+verification/rust/target/
+__pycache__/

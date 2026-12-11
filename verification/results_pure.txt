@@ -1,0 +1,29 @@
+--- sort
+Lisaac pur psort (8 workers)                   median     72.0 ms  min     69.0  max     79.4
+Lisaac + C lsort (8 workers)                   median     62.9 ms  min     60.6  max     65.5
+Rust radix (8 threads)                         median     55.5 ms  min     53.5  max     58.6
+C++ radix (8 threads)                          median     46.0 ms  min     44.2  max     51.6
+--- csv
+Lisaac pur pcsv (8 workers)                    median     33.2 ms  min     30.9  max     35.5
+Lisaac + C lcsv (8 workers)                    median     21.2 ms  min     20.3  max     23.0
+Rust octet par octet (8 threads)               median     22.0 ms  min     20.9  max     24.1
+Rust memchr (8 threads)                        median     20.9 ms  min     20.1  max     25.3
+Lisaac pur pcsv (1 worker)                     median     51.5 ms  min     49.8  max     64.1
+Rust octet par octet (1 thread)                median     35.7 ms  min     34.5  max     40.5
+--- json
+Lisaac pur pjson                               median     44.6 ms  min     43.0  max     46.9
+Lisaac + C ljson (AVX2)                        median     42.6 ms  min     41.2  max     46.7
+Rust sans intrinseques                         median     47.6 ms  min     45.8  max     57.6
+Rust AVX2                                      median     44.1 ms  min     42.5  max     50.5
+--- ray
+Lisaac pur pray (8 workers)                    median     17.8 ms  min     17.0  max     19.3
+Lisaac + C lray (8 workers, fast-math)         median     12.1 ms  min     10.8  max     14.5
+Lisaac + C lray (8 workers, sans fast-math)    median     14.0 ms  min     13.1  max     15.3
+Rust rray (8 threads)                          median     15.3 ms  min     14.0  max     17.5
+Lisaac pur pray (1 worker)                     median     53.6 ms  min     51.9  max     64.5
+Rust rray (1 thread)                           median     49.3 ms  min     48.1  max     52.5
+--- llama
+Lisaac pur pllama                              median    507.1 ms  min    484.6  max    599.7
+Lisaac + C lllama (AVX2, fast-math)            median    487.5 ms  min    433.1  max    603.1
+Rust rllama                                    median    486.9 ms  min    417.1  max    668.4
+C llama2.c                                     median    493.0 ms  min    473.6  max    565.7

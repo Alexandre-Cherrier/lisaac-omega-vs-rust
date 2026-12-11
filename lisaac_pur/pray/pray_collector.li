@@ -1,0 +1,41 @@
+Header
+  - name := Pray_collector
+// Active object: puts the bands of rows together and writes the PPM image.
+Inherit
+  - parent_clone:Clone := Clone
+
+Public
+
+  - new:Self <- clone
+
+  + remaining:Int
+  + w:Int
+  + h:Int
+  + image:Array Uint8
+
+  - init (count, width, height:Int) <-
+  (
+    remaining := count
+    w := width
+    h := height
+    image := Array Uint8 .create (w * h * 3)
+  )
+
+  - rows buf:One Array Uint8 first y:Int <-
+  ( + base:Int
+    + f:Pointer
+    + head:String_buffer
+    base := y * w * 3
+    0.to (buf.count - 1) do { i:Int
+      image.at (base + i) put (buf.at i)
+    }
+    remaining := remaining - 1
+    (remaining = 0).if {
+      head := String_buffer.create 32
+      head # "P6\n" # w # " " # h # "\n255\n"
+      f := File_utils.open_write "render.ppm"
+      File_utils.write f string head
+      File_utils.write f buffer (image.storage) size (image.count)
+      File_utils.close f
+    }
+  )
